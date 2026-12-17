@@ -1,0 +1,28 @@
+# Python & Virtual Env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Secrets & Local Env (NEVER commit API keys or admin passwords!)
+.env
+.env.local
+
+# Runtime user videos, clips, and SQLite database
+projects/
+data/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.srt
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

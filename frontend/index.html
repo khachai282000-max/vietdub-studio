@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViệtDub Studio — Lồng Tiếng Video Trung → Việt Đa Nhân Vật</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%23ec4899'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial' font-weight='800' font-size='28'%3EVD%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">VD</div>
+      <div>
+        <h1>ViệtDub Studio</h1>
+        <p class="brand-sub">Lồng tiếng Trung → Việt • Khớp nhân vật • Không sót lời • Giọng riêng biệt</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="api-key-box">
+        <label for="apiKeyInput">Gemini API Key</label>
+        <div class="api-input-wrap">
+          <input
+            type="password"
+            id="apiKeyInput"
+            placeholder="Dán AIza... (hoặc dùng .env)"
+            autocomplete="off"
+          />
+          <button type="button" id="toggleKeyBtn" class="icon-btn" title="Hiện/Ẩn API Key">👁</button>
+        </div>
+        <span id="envKeyBadge" class="badge badge-muted hidden">Đã cấu hình .env</span>
+      </div>
+
+      <div class="project-switcher">
+        <select id="projectSelect" title="Chọn dự án đã lưu">
+          <option value="">+ Dự án mới</option>
+        </select>
+        <button type="button" id="deleteProjectBtn" class="btn btn-ghost btn-sm hidden" title="Xóa dự án này">🗑</button>
+      </div>
+
+      <div id="userBar" class="user-bar hidden">
+        <span id="userDisplayChip" class="user-chip">👤 ...</span>
+        <button type="button" id="openAdminBtn" class="btn btn-primary btn-sm hidden">
+          ⚙ Quản trị <span id="pendingBadge" class="pending-dot hidden">0</span>
+        </button>
+        <button type="button" id="openChangePwdBtn" class="btn btn-ghost btn-sm" title="Đổi mật khẩu">🔑</button>
+        <button type="button" id="logoutBtn" class="btn btn-danger-ghost btn-sm">Đăng xuất</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Login / Register Gate Overlay -->
+  <div id="authOverlay" class="auth-overlay hidden">
+    <div class="auth-card card">
+      <div class="auth-brand">
+        <div class="brand-logo">VD</div>
+        <div>
+          <h2>ViệtDub Studio</h2>
+          <p class="brand-sub">Đăng nhập để sử dụng hệ thống lồng tiếng AI đa nhân vật</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="tabLoginBtn">Đăng nhập</button>
+        <button type="button" class="auth-tab" id="tabRegisterBtn">Đăng ký (Chờ Admin duyệt)</button>
+      </div>
+
+      <div id="authErrorBox" class="error-banner hidden" style="margin-bottom:12px">
+        <span id="authErrorText"></span>
+      </div>
+      <div id="authSuccessBox" class="audit-note hidden" style="margin-bottom:12px"></div>
+
+      <form id="loginForm" class="auth-form">
+        <div class="form-row">
+          <label for="loginUsername">Tên đăng nhập</label>
+          <input type="text" id="loginUsername" placeholder="admin" required autocomplete="username" />
+        </div>
+        <div class="form-row">
+          <label for="loginPassword">Mật khẩu</label>
+          <input type="password" id="loginPassword" placeholder="Nhập mật khẩu..." required autocomplete="current-password" />
+        </div>
+        <button type="submit" id="loginSubmitBtn" class="btn btn-accent btn-xl">🔐 Đăng nhập vào Studio</button>
+        <p class="auth-hint">Mặc định lần đầu: tài khoản <code>admin</code> / mật khẩu <code>admin123</code> (hãy đổi ngay sau khi đăng nhập).</p>
+      </form>
+
+      <form id="registerForm" class="auth-form hidden">
+        <div class="form-row">
+          <label for="regUsername">Tên đăng nhập (chữ thường, số, không dấu)</label>
+          <input type="text" id="regUsername" placeholder="vd: nguyenvana" required />
+        </div>
+        <div class="form-row">
+          <label for="regDisplayName">Tên hiển thị</label>
+          <input type="text" id="regDisplayName" placeholder="vd: Nguyễn Văn A" />
+        </div>
+        <div class="form-row">
+          <label for="regPassword">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input type="password" id="regPassword" placeholder="Tối thiểu 6 ký tự..." required minlength="6" />
+        </div>
+        <button type="submit" id="regSubmitBtn" class="btn btn-primary btn-xl">📝 Gửi yêu cầu đăng ký</button>
+        <p class="auth-hint">Sau khi đăng ký, Admin cần bấm <strong>Duyệt</strong> trong trang Quản trị trước khi tài khoản có thể đăng nhập.</p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin User Management Modal -->
+  <div id="adminModal" class="modal-backdrop hidden">
+    <div class="modal-box card">
+      <div class="card-header">
+        <div>
+          <h3>⚙ Quản trị tài khoản người dùng</h3>
+          <p class="card-sub">Cấp tài khoản mới, duyệt yêu cầu đăng ký, khóa/mở khóa tức thì và tách riêng dữ liệu từng người.</p>
+        </div>
+        <button type="button" id="closeAdminModalBtn" class="icon-btn">✕</button>
+      </div>
+
+      <form id="adminCreateUserForm" class="admin-create-form">
+        <input type="text" id="newUsername" placeholder="Tên đăng nhập*" required />
+        <input type="text" id="newDisplayName" placeholder="Tên hiển thị" />
+        <input type="password" id="newPassword" placeholder="Mật khẩu (>=6)*" required minlength="6" />
+        <select id="newRole">
+          <option value="user" selected>Người dùng</option>
+          <option value="admin">Admin</option>
+        </select>
+        <input type="number" id="newMaxProjects" value="30" min="0" max="1000" title="Giới hạn dự án (0 = không giới hạn)" placeholder="Giới hạn DA" />
+        <button type="submit" class="btn btn-success btn-sm">+ Tạo tài khoản</button>
+      </form>
+
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>Tài khoản</th>
+              <th>Vai trò</th>
+              <th>Trạng thái</th>
+              <th>Dự án</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="adminUsersTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Password Modal -->
+  <div id="passwordModal" class="modal-backdrop hidden">
+    <div class="modal-box card" style="max-width:420px">
+      <div class="card-header">
+        <h3>🔑 Đổi mật khẩu</h3>
+        <button type="button" id="closePwdModalBtn" class="icon-btn">✕</button>
+      </div>
+      <form id="changePwdForm" class="auth-form">
+        <div class="form-row">
+          <label for="curPwdInput">Mật khẩu hiện tại</label>
+          <input type="password" id="curPwdInput" required />
+        </div>
+        <div class="form-row">
+          <label for="newPwdInput">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+          <input type="password" id="newPwdInput" required minlength="6" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg">Lưu mật khẩu mới</button>
+      </form>
+    </div>
+  </div>
+
+  <main class="container" id="mainAppContainer">
+    <div id="defaultPwdWarning" class="warning-box hidden" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+      <span>🔐 <strong>Cảnh báo bảo mật:</strong> Tài khoản <code>admin</code> đang dùng mật khẩu mặc định <code>admin123</code>. Hãy đổi mật khẩu trước khi đưa web lên mạng!</span>
+      <button type="button" id="quickChangePwdBtn" class="btn btn-primary btn-sm">Đổi mật khẩu ngay</button>
+    </div>
+    <!-- Step indicator -->
+    <nav class="stepper" id="stepper">
+      <div class="step active" data-step="1">
+        <span class="step-num">1</span>
+        <span>Tải video & Phân tích AI</span>
+      </div>
+      <div class="step-line"></div>
+      <div class="step" data-step="2">
+        <span class="step-num">2</span>
+        <span>Khớp nhân vật, giọng & lời thoại</span>
+      </div>
+      <div class="step-line"></div>
+      <div class="step" data-step="3">
+        <span class="step-num">3</span>
+        <span>Hòa âm & Xuất video lồng tiếng</span>
+      </div>
+    </nav>
+
+    <!-- Live Progress & Status Banner -->
+    <section id="progressBanner" class="progress-banner hidden">
+      <div class="progress-header">
+        <div class="progress-title-wrap">
+          <span class="spinner" id="progressSpinner"></span>
+          <strong id="progressMessage">Đang xử lý...</strong>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span id="progressElapsed" class="badge" style="background:rgba(255,255,255,0.08);color:#cbd5e1">00:00</span>
+          <span id="progressPercent" class="progress-pct">0%</span>
+          <button type="button" id="cancelJobBtn" class="btn btn-danger-ghost btn-sm">✕ Hủy</button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <section id="errorBanner" class="error-banner hidden">
+      <div>
+        <strong>Có lỗi xảy ra:</strong>
+        <span id="errorText"></span>
+      </div>
+      <button type="button" id="dismissErrorBtn" class="icon-btn">✕</button>
+    </section>
+
+    <!-- STEP 1: Upload & Analysis Config -->
+    <section id="uploadSection" class="card upload-card">
+      <div class="upload-grid">
+        <div id="dropZone" class="drop-zone">
+          <input type="file" id="videoFileInput" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm" hidden />
+          <div class="drop-icon">🎬</div>
+          <h2>Kéo thả video tiếng Trung vào đây</h2>
+          <p>Hỗ trợ MP4, MOV, MKV, WebM — Tự động nhận diện số nhân vật, nghe toàn bộ lời thoại &amp; dịch tiếng Việt khớp thời gian.</p>
+          <button type="button" id="browseBtn" class="btn btn-primary">Chọn video từ máy tính</button>
+          <div id="uploadedFileInfo" class="uploaded-info hidden"></div>
+        </div>
+
+        <div class="config-panel">
+          <h3>Cấu hình phân tích &amp; dịch thoại</h3>
+
+          <div class="form-row">
+            <label for="analysisModel">Model phân tích hình ảnh &amp; âm thanh</label>
+            <select id="analysisModel">
+              <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite — Siêu tốc (15–35s, ổn định nhất)</option>
+              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen — Chuẩn đa phương thức (Thinking thấp, tự dự phòng)</option>
+              <option value="gemini-4-neon">Gemini 4 Neon — Phân tích sâu tối đa (Thinking thấp)</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label for="translationStyle">Phong cách dịch tiếng Việt</label>
+            <select id="translationStyle">
+              <option value="natural_dub" selected>Lồng tiếng tự nhiên (Đúng vai vế xưng hô)</option>
+              <option value="movie_drama">Phim bộ / Kịch tính / Cổ trang</option>
+              <option value="comedy_lively">Hài hước / Trẻ trung / Đời thường</option>
+              <option value="formal_doc">Thuyết minh / Tài liệu / Tin tức</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label for="ttsEngineSelect">Động cơ giọng nói (TTS)</label>
+            <select id="ttsEngineSelect">
+              <option value="gemini_flash" selected>Gemini 3.8 Flash TTS — 30+ giọng Studio &amp; Voice Design (Tốt nhất)</option>
+              <option value="gemini_lite">Gemini 3.8 Flash-Lite TTS — Nhanh &amp; Tiết kiệm</option>
+              <option value="edge_free">Edge TTS Miễn Phí — Thử nghiệm không tốn phí TTS</option>
+            </select>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="enableVerifyCheck" checked />
+            <span><strong>Bật vòng 2 kiểm định chống sót lời</strong> (tự rà soát lại toàn bộ video để khớp nhân vật &amp; không bỏ câu nào)</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="autoDesignVoicesCheck" />
+            <span><strong>Tự tạo giọng riêng bằng Gemini Voice Design</strong> cho từng nhân vật sau khi phân tích</span>
+          </label>
+
+          <div class="action-buttons">
+            <button type="button" id="analyzeBtn" class="btn btn-primary btn-lg" disabled>
+              🔍 Phân tích nhân vật &amp; lời thoại
+            </button>
+            <button type="button" id="oneClickBtn" class="btn btn-accent btn-lg" disabled>
+              ⚡ Tự động 1 chạm (Phân tích + Lồng tiếng)
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2 & 3: Studio Workspace -->
+    <section id="studioWorkspace" class="studio-workspace hidden">
+      <!-- Top Summary Bar -->
+      <div class="summary-bar card">
+        <div class="summary-stats">
+          <div class="stat-pill">
+            <span class="stat-label">Video</span>
+            <strong id="statFilename">—</strong>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">Thời lượng</span>
+            <strong id="statDuration">0:00</strong>
+          </div>
+          <div class="stat-pill stat-accent">
+            <span class="stat-label">Số nhân vật</span>
+            <strong id="statCharCount">0</strong>
+          </div>
+          <div class="stat-pill stat-green">
+            <span class="stat-label">Tổng câu thoại</span>
+            <strong id="statSegCount">0</strong>
+          </div>
+          <div class="stat-pill" id="uniqueVoiceStat">
+            <span class="stat-label">Trạng thái giọng</span>
+            <strong id="statVoiceUnique">Đang kiểm tra...</strong>
+          </div>
+        </div>
+
+        <div class="summary-actions">
+          <button type="button" id="reanalyzeBtn" class="btn btn-ghost btn-sm">↻ Phân tích lại</button>
+          <button type="button" id="saveEditsBtn" class="btn btn-secondary btn-sm">💾 Lưu chỉnh sửa</button>
+        </div>
+      </div>
+
+      <div id="auditNoteBox" class="audit-note hidden"></div>
+
+      <!-- Main 2-column Studio Grid -->
+      <div class="studio-grid">
+        <!-- Left Column: Video Player, Timeline, Characters & Export -->
+        <div class="left-col">
+          <!-- Video Player Card -->
+          <div class="card player-card">
+            <div class="card-header">
+              <h3>Trình phát kiểm duyệt</h3>
+              <div class="ab-toggle" id="abToggle">
+                <button type="button" class="ab-btn active" data-mode="source" id="modeSourceBtn">Video Gốc (Trung)</button>
+                <button type="button" class="ab-btn" data-mode="dubbed" id="modeDubbedBtn" disabled>Video Lồng Tiếng (Việt)</button>
+              </div>
+            </div>
+
+            <div class="video-stage">
+              <video id="studioVideo" controls playsinline></video>
+              <div id="liveSubOverlay" class="sub-overlay hidden"></div>
+            </div>
+
+            <!-- Interactive Color-Coded Dialogue Timeline -->
+            <div class="timeline-wrap">
+              <div class="timeline-header">
+                <span>Trục thời gian lời thoại (bấm vào thanh màu để nhảy tới câu)</span>
+                <span id="currentTimeDisplay">00:00.0</span>
+              </div>
+              <div class="timeline-bar" id="timelineBar">
+                <div class="timeline-playhead" id="timelinePlayhead"></div>
+              </div>
+            </div>
+
+            <!-- Download Result Bar -->
+            <div id="downloadBar" class="download-bar hidden">
+              <div class="download-badge">✅ Đã xuất video lồng tiếng hoàn chỉnh!</div>
+              <div class="download-links">
+                <a id="downloadMp4Link" class="btn btn-success" href="#" download>⬇ Tải Video MP4</a>
+                <a id="downloadSrtLink" class="btn btn-secondary" href="#" download>📄 Tải Phụ Đề SRT</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Character Cast & Distinct Voice Panel -->
+          <div class="card characters-card">
+            <div class="card-header">
+              <div>
+                <h3>Danh sách nhân vật &amp; Giọng nói riêng biệt</h3>
+                <p class="card-sub">Hệ thống đảm bảo mỗi nhân vật sở hữu 1 giọng khác nhau hoàn toàn.</p>
+              </div>
+              <div class="header-btns">
+                <button type="button" id="autoAssignVoicesBtn" class="btn btn-ghost btn-sm" title="Tự gán giọng không trùng lặp">🎲 Tự chia giọng</button>
+                <button type="button" id="addCharBtn" class="btn btn-secondary btn-sm">+ Nhân vật</button>
+              </div>
+            </div>
+
+            <div id="duplicateVoiceWarning" class="warning-box hidden">
+              ⚠ Phát hiện có nhân vật đang bị trùng giọng! Hãy đổi giọng hoặc bấm <strong>Tự chia giọng</strong>.
+            </div>
+
+            <div id="charactersList" class="characters-list"></div>
+          </div>
+
+          <!-- Step 3: Audio Mixing & Render Card -->
+          <div class="card render-card">
+            <div class="card-header">
+              <h3>Cấu hình hòa âm &amp; Xuất Video (MP4)</h3>
+            </div>
+
+            <div class="render-grid">
+              <div class="form-row">
+                <label for="audioMixMode">Xử lý âm thanh / nhạc nền gốc</label>
+                <select id="audioMixMode">
+                  <option value="smart_ducking" selected>Giữ nhạc nền thông minh (Smart Ducking — Khuyên dùng)</option>
+                  <option value="vocal_suppress_duck">Lọc bớt giọng Trung gốc + Smart Ducking</option>
+                  <option value="low_bgm">Giữ tiếng gốc nhỏ cố định</option>
+                  <option value="mute_original">Tắt tiếng gốc hoàn toàn (100% tiếng Việt)</option>
+                </select>
+              </div>
+
+              <div class="form-row">
+                <label for="dubTtsEngine">Động cơ giọng nói khi xuất</label>
+                <select id="dubTtsEngine">
+                  <option value="gemini_flash" selected>Gemini 3.8 Flash TTS (Chất lượng studio)</option>
+                  <option value="gemini_lite">Gemini 3.8 Flash-Lite TTS (Nhanh)</option>
+                  <option value="edge_free">Edge TTS Miễn Phí (Phân biệt bằng cao độ)</option>
+                </select>
+              </div>
+
+              <div class="form-row">
+                <label for="origVolSlider">Âm lượng nền gốc khi có thoại: <strong id="origVolLabel">14%</strong></label>
+                <input type="range" id="origVolSlider" min="0" max="45" value="14" />
+              </div>
+
+              <div class="form-row">
+                <label for="maxSpeedSlider">Tốc độ tối đa để khớp khẩu hình: <strong id="maxSpeedLabel">1.38x</strong></label>
+                <input type="range" id="maxSpeedSlider" min="100" max="165" value="138" />
+              </div>
+            </div>
+
+            <div class="render-checks">
+              <label class="checkbox-row">
+                <input type="checkbox" id="autoFallbackEdgeCheck" checked />
+                <span><strong>Tự động chuyển sang Edge TTS miễn phí nếu Gemini TTS hết hạn mức</strong> (chạy 1 chạm không bao giờ lỗi giữa chừng)</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="burnSubCheck" />
+                <span>Gắn cứng phụ đề tiếng Việt vào hình ảnh video (Burn-in Subtitles)</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="dubAutoDesignCheck" />
+                <span>Thiết kế giọng AI riêng bằng Voice Design cho các nhân vật chưa có giọng thiết kế</span>
+              </label>
+            </div>
+
+            <button type="button" id="renderDubBtn" class="btn btn-accent btn-xl">
+              🎙️ Tổng hợp giọng &amp; Xuất Video Lồng Tiếng (MP4)
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Column: Exhaustive Dialogue & Sync Editor -->
+        <div class="right-col">
+          <div class="card script-card">
+            <div class="card-header">
+              <div>
+                <h3>Kịch bản lời thoại đồng bộ (Trung → Việt)</h3>
+                <p class="card-sub">Bấm vào mốc thời gian để kiểm tra đúng vị trí trong video. Bạn có thể sửa lời dịch, đổi nhân vật hoặc nghe thử từng câu.</p>
+              </div>
+              <button type="button" id="addSegmentBtn" class="btn btn-secondary btn-sm">+ Thêm câu</button>
+            </div>
+
+            <div id="segmentsList" class="segments-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <audio id="previewAudio" hidden></audio>
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
