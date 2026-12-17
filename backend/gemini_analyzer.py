@@ -265,7 +265,8 @@ def _extract_audio_for_asr(video_path: str) -> Path:
 
 def _create_analysis_proxy(video_path: str) -> tuple[str, Optional[Path]]:
     src = Path(video_path)
-    if not src.exists() or src.stat().st_size <= 6 * 1024 * 1024:
+    # Direct upload to Gemini Files API is 20-50x faster than CPU re-encoding on low-vCPU cloud containers (e.g. Render 0.1 CPU)
+    if not src.exists() or src.stat().st_size <= 65 * 1024 * 1024:
         return video_path, None
 
     proxy_path = src.parent / "analysis_proxy.mp4"
@@ -274,22 +275,28 @@ def _create_analysis_proxy(video_path: str) -> tuple[str, Optional[Path]]:
         cmd = [
             ff,
             "-y",
+            "-skip_frame",
+            "nokey",
             "-i",
             str(src),
+            "-vsync",
+            "vfr",
             "-vf",
-            "scale='min(640,iw)':-2,fps=1.5",
+            "scale='min(480,iw)':-2",
             "-c:v",
             "libx264",
             "-preset",
             "ultrafast",
+            "-threads",
+            "1",
             "-crf",
-            "29",
+            "32",
             "-c:a",
             "aac",
             "-b:a",
-            "128k",
+            "96k",
             "-ac",
-            "2",
+            "1",
             "-movflags",
             "+faststart",
             str(proxy_path),

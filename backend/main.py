@@ -169,6 +169,12 @@ def _update_state(
     for k, v in kwargs.items():
         setattr(state, k, v)
     save_project(state)
+    if status is not None or status_message is not None or error not in (_UNSET, None):
+        print(
+            f"[VietDub][{project_id}] status={state.status} progress={state.progress}% msg={state.status_message}"
+            + (f" err={state.error}" if state.error else ""),
+            flush=True,
+        )
     return state
 
 
