@@ -57,6 +57,14 @@ class DubRequest(BaseModel):
     auto_design_voices: bool = False
     auto_fallback_edge: bool = True
     force_resynthesize: bool = False
+    # Post-production & Branded Review / Reels options
+    trim_start_sec: float = Field(default=0.0, ge=0.0)
+    trim_end_sec: float = Field(default=0.0, ge=0.0)
+    custom_bgm_volume: float = Field(default=0.22, ge=0.0, le=1.0)
+    enable_review_frame: bool = False
+    review_title: str = ""
+    channel_name: str = ""
+    review_resolution: Literal["720p", "540p"] = "720p"
 
 
 class VoicePreviewRequest(BaseModel):
@@ -147,5 +155,9 @@ class ProjectState(BaseModel):
     segments: list[DialogueSegment] = Field(default_factory=list)
     output_video_path: Optional[str] = None
     output_srt_path: Optional[str] = None
+    custom_bgm_path: Optional[str] = None
+    custom_bgm_name: Optional[str] = None
+    logo_path: Optional[str] = None
+    logo_name: Optional[str] = None
     created_at: str = ""
     updated_at: str = ""

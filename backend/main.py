@@ -476,17 +476,42 @@ def _run_dubbing_job(project_id: str, req: DubRequest, cancel_event: threading.E
             status_message="Đang căn chỉnh tốc độ & khớp thời gian từng câu thoại với khẩu hình video...",
         )
 
+        # Optional highlight trim window for Review / Reels edits
+        trim_start = max(0.0, float(req.trim_start_sec or 0.0))
+        trim_end = float(req.trim_end_sec or 0.0)
+        if state.duration_sec > 0:
+            trim_start = min(trim_start, max(0.0, state.duration_sec - 0.5))
+            if trim_end > 0:
+                trim_end = min(trim_end, state.duration_sec)
+        use_trim = trim_start > 0.05 or (trim_end > 0.0 and (state.duration_sec <= 0 or trim_end < state.duration_sec - 0.1))
+        if use_trim:
+            effective_end = trim_end if trim_end > trim_start + 0.5 else (state.duration_sec or trim_start + 60.0)
+            export_duration = max(0.5, effective_end - trim_start)
+            active_segments = [
+                s for s in segments
+                if s.end_sec > trim_start + 0.05 and s.start_sec < effective_end - 0.05
+            ]
+        else:
+            trim_start = 0.0
+            effective_end = state.duration_sec
+            export_duration = state.duration_sec
+            active_segments = segments
+
         placed_clips: list[tuple[float, float, Path]] = []
-        for idx, seg in enumerate(segments):
+        srt_segments: list[DialogueSegment] = []
+        active_total = len(active_segments)
+        for idx, seg in enumerate(active_segments):
             raw_wav = raw_files[seg.id]
             fitted_wav = clips_dir / f"seg_{seg.id:04d}_fitted.wav"
-            target_slot = max(0.35, seg.end_sec - seg.start_sec)
+            rel_start = max(0.0, seg.start_sec - trim_start)
+            rel_end = min(export_duration, seg.end_sec - trim_start) if export_duration > 0 else max(rel_start + 0.4, seg.end_sec - trim_start)
+            target_slot = max(0.35, rel_end - rel_start)
 
-            if idx + 1 < total_segs:
-                next_start = segments[idx + 1].start_sec
-                hard_max = max(target_slot, next_start - seg.start_sec - 0.06)
+            if idx + 1 < active_total:
+                next_rel_start = max(0.0, active_segments[idx + 1].start_sec - trim_start)
+                hard_max = max(target_slot, next_rel_start - rel_start - 0.06)
             else:
-                remaining_video = max(0.35, state.duration_sec - seg.start_sec - 0.05) if state.duration_sec > 0 else target_slot
+                remaining_video = max(0.35, export_duration - rel_start - 0.05) if export_duration > 0 else target_slot
                 hard_max = max(0.35, min(max(target_slot, remaining_video), remaining_video))
 
             final_dur, speed = prepare_fitted_clip(
@@ -499,29 +524,34 @@ def _run_dubbing_job(project_id: str, req: DubRequest, cancel_event: threading.E
             seg.audio_file = fitted_wav.name
             seg.actual_duration_sec = final_dur
             seg.speed_applied = speed
-            placed_clips.append((seg.start_sec, final_dur, fitted_wav))
-            if total_segs >= 40 and (idx + 1) % 20 == 0:
-                fit_pct = 70 + int(((idx + 1) / total_segs) * 11)
+            placed_clips.append((rel_start, final_dur, fitted_wav))
+            srt_seg = seg.model_copy(update={"start_sec": round(rel_start, 3), "end_sec": round(rel_start + final_dur, 3)})
+            srt_segments.append(srt_seg)
+            if active_total >= 40 and (idx + 1) % 20 == 0:
+                fit_pct = 70 + int(((idx + 1) / active_total) * 11)
                 _update_state(
                     project_id,
                     status="mixing",
                     progress=fit_pct,
-                    status_message=f"Đang căn khớp tốc độ thoại {idx + 1}/{total_segs} câu...",
+                    status_message=f"Đang căn khớp tốc độ thoại {idx + 1}/{active_total} câu...",
                 )
 
         # Write Vietnamese SRT file
         project_dir = get_project_dir(project_id)
         srt_path = project_dir / "dubbed_vi.srt"
-        write_srt_file(segments, state.characters, srt_path, include_speaker_name=False)
+        write_srt_file(srt_segments, state.characters, srt_path, include_speaker_name=False)
 
         output_mp4 = project_dir / "dubbed_output.mp4"
 
         def on_mix_progress(pct: int, msg: str) -> None:
             _update_state(project_id, status="mixing", progress=pct, status_message=msg, segments=segments)
 
+        custom_bgm_file = Path(state.custom_bgm_path) if state.custom_bgm_path and Path(state.custom_bgm_path).exists() else None
+        logo_file = Path(state.logo_path) if state.logo_path and Path(state.logo_path).exists() else None
+
         mix_timeline_and_render(
             video_path=Path(state.video_path),
-            video_duration_sec=state.duration_sec,
+            video_duration_sec=export_duration,
             placed_clips=placed_clips,
             output_video_path=output_mp4,
             work_dir=project_dir,
@@ -530,6 +560,15 @@ def _run_dubbing_job(project_id: str, req: DubRequest, cancel_event: threading.E
             dub_volume=req.dub_volume,
             srt_path=srt_path,
             burn_subtitles=req.burn_subtitles,
+            trim_start_sec=trim_start if use_trim else 0.0,
+            trim_duration_sec=export_duration if use_trim else 0.0,
+            custom_bgm_path=custom_bgm_file,
+            custom_bgm_volume=req.custom_bgm_volume,
+            enable_review_frame=req.enable_review_frame,
+            review_title=req.review_title,
+            channel_name=req.channel_name,
+            logo_path=logo_file,
+            review_resolution=req.review_resolution,
             on_progress=on_mix_progress,
         )
 
@@ -877,6 +916,88 @@ def api_delete_project(
     ok = delete_project(project_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án.")
+    return {"deleted": True}
+
+
+@app.post("/api/projects/{project_id}/bgm")
+async def upload_project_bgm(
+    project_id: str,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    state = _load_owned_project(project_id, user)
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Không có tên file nhạc nền.")
+    safe_name = _sanitize_filename(file.filename)
+    ext = Path(safe_name).suffix.lower() or ".mp3"
+    if ext not in (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ nhạc nền MP3, WAV, M4A, AAC, OGG hoặc FLAC.")
+    proj_dir = get_project_dir(project_id)
+    bgm_path = proj_dir / f"custom_bgm{ext}"
+    with bgm_path.open("wb") as out:
+        while True:
+            chunk = await file.read(512 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+    state.custom_bgm_path = str(bgm_path)
+    state.custom_bgm_name = safe_name
+    save_project(state)
+    return {"custom_bgm_name": safe_name}
+
+
+@app.delete("/api/projects/{project_id}/bgm")
+def delete_project_bgm(
+    project_id: str,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, bool]:
+    state = _load_owned_project(project_id, user)
+    if state.custom_bgm_path:
+        Path(state.custom_bgm_path).unlink(missing_ok=True)
+    state.custom_bgm_path = None
+    state.custom_bgm_name = None
+    save_project(state)
+    return {"deleted": True}
+
+
+@app.post("/api/projects/{project_id}/logo")
+async def upload_project_logo(
+    project_id: str,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    state = _load_owned_project(project_id, user)
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Không có tên file logo.")
+    safe_name = _sanitize_filename(file.filename)
+    ext = Path(safe_name).suffix.lower() or ".png"
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ ảnh logo PNG, JPG hoặc WebP.")
+    proj_dir = get_project_dir(project_id)
+    logo_path = proj_dir / f"channel_logo{ext}"
+    with logo_path.open("wb") as out:
+        while True:
+            chunk = await file.read(512 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+    state.logo_path = str(logo_path)
+    state.logo_name = safe_name
+    save_project(state)
+    return {"logo_name": safe_name}
+
+
+@app.delete("/api/projects/{project_id}/logo")
+def delete_project_logo(
+    project_id: str,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, bool]:
+    state = _load_owned_project(project_id, user)
+    if state.logo_path:
+        Path(state.logo_path).unlink(missing_ok=True)
+    state.logo_path = None
+    state.logo_name = None
+    save_project(state)
     return {"deleted": True}
 
 

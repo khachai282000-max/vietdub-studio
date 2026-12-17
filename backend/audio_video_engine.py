@@ -330,13 +330,20 @@ def extract_original_audio_wav(
     video_path: Path,
     out_wav: Path,
     vocal_suppress: bool = False,
+    trim_start_sec: float = 0.0,
+    trim_duration_sec: float = 0.0,
 ) -> bool:
     meta = probe_video(video_path)
     if not meta.get("has_audio"):
         return False
 
     ff = get_ffmpeg_exe()
-    cmd = [ff, "-y", "-i", str(video_path), "-vn"]
+    cmd = [ff, "-y"]
+    if trim_start_sec > 0.01:
+        cmd += ["-ss", f"{trim_start_sec:.3f}"]
+    if trim_duration_sec > 0.1:
+        cmd += ["-t", f"{trim_duration_sec:.3f}"]
+    cmd += ["-i", str(video_path), "-vn"]
     if vocal_suppress:
         cmd += [
             "-af",
@@ -349,6 +356,55 @@ def extract_original_audio_wav(
 
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return proc.returncode == 0 and out_wav.exists()
+
+
+def prepare_custom_bgm_wav(
+    bgm_path: Path,
+    out_wav: Path,
+    duration_sec: float,
+) -> bool:
+    """Converts & seamlessly loops a user-supplied royalty-free BGM track to 48kHz stereo WAV."""
+    if not bgm_path.exists():
+        return False
+    ff = get_ffmpeg_exe()
+    cmd = [
+        ff,
+        "-y",
+        "-stream_loop",
+        "-1",
+        "-i",
+        str(bgm_path),
+        "-t",
+        f"{max(1.0, duration_sec):.3f}",
+        "-vn",
+        "-ar",
+        str(SAMPLE_RATE),
+        "-ac",
+        str(CHANNELS),
+        "-sample_fmt",
+        "s16",
+        str(out_wav),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return proc.returncode == 0 and out_wav.exists()
+
+
+def _find_vietnamese_font() -> Optional[str]:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/seguisb.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+    ]
+    for p in candidates:
+        if Path(p).exists():
+            return p
+    return None
+
+
+def _escape_ffmpeg_path(p: Path | str) -> str:
+    return str(Path(p).resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
 
 def _build_ducking_envelope(
@@ -401,11 +457,21 @@ def mix_timeline_and_render(
     dub_volume: float = 1.05,
     srt_path: Optional[Path] = None,
     burn_subtitles: bool = False,
+    trim_start_sec: float = 0.0,
+    trim_duration_sec: float = 0.0,
+    custom_bgm_path: Optional[Path] = None,
+    custom_bgm_volume: float = 0.22,
+    enable_review_frame: bool = False,
+    review_title: str = "",
+    channel_name: str = "",
+    logo_path: Optional[Path] = None,
+    review_resolution: str = "720p",
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Path:
     """
     Vectorized NumPy + streaming WAV timeline mixer capable of mixing 30-60+ minute videos
     with 500+ dialogue lines in just ~1-2 seconds with low RAM usage.
+    Supports optional highlight trim, royalty-free custom BGM ducking, and branded Vietnamese Review frames.
     """
     def report(pct: int, msg: str) -> None:
         if on_progress:
@@ -442,13 +508,36 @@ def mix_timeline_and_render(
             video_path=video_path,
             out_wav=candidate,
             vocal_suppress=(audio_mix_mode == "vocal_suppress_duck"),
+            trim_start_sec=trim_start_sec,
+            trim_duration_sec=trim_duration_sec,
         )
         if ok:
             orig_wav = candidate
 
-    report(90, "Đang hòa trộn giọng lồng tiếng với nhạc nền gốc (Smart Ducking)...")
+    # Prepare optional user-uploaded royalty-free BGM track (stream-looped)
+    bgm_wav: Optional[Path] = None
+    if custom_bgm_path and custom_bgm_path.exists() and custom_bgm_volume > 0.005:
+        report(88, "Đang chuẩn bị nhạc nền miễn phí bản quyền bạn đã tải lên...")
+        bgm_candidate = work_dir / "custom_bgm_looped.wav"
+        if prepare_custom_bgm_wav(custom_bgm_path, bgm_candidate, max_end + 1.0):
+            bgm_wav = bgm_candidate
+
+    report(90, "Đang hòa trộn giọng lồng tiếng với nhạc nền (Smart Ducking)...")
     block_frames = SAMPLE_RATE // 100  # 480 frames = 10ms
     envelope = _build_ducking_envelope(total_frames, speech_intervals, audio_mix_mode, original_volume)
+    bgm_envelope = (
+        _build_ducking_envelope(
+            total_frames,
+            speech_intervals,
+            "smart_ducking",
+            max(0.02, min(1.0, float(custom_bgm_volume))),
+        )
+        if bgm_wav is not None
+        else None
+    )
+    if bgm_envelope is not None:
+        bgm_ceiling = min(0.9, float(custom_bgm_volume) * 1.45)
+        bgm_envelope = np.minimum(bgm_envelope, bgm_ceiling)
 
     # Stream-mix in 5-second chunks (240,000 frames) so RAM stays tiny even for 60-min films!
     mixed_wav = work_dir / "mixed_dub_audio.wav"
@@ -457,6 +546,7 @@ def mix_timeline_and_render(
     chunk_frames = chunk_blocks * block_frames
 
     orig_wf = wave.open(str(orig_wav), "rb") if orig_wav else None
+    bgm_wf = wave.open(str(bgm_wav), "rb") if bgm_wav else None
     try:
         with wave.open(str(mixed_wav), "wb") as out_wf:
             out_wf.setnchannels(CHANNELS)
@@ -479,59 +569,164 @@ def mix_timeline_and_render(
                         gains = np.repeat(envelope[b0:b1], block_frames)[:o_len, np.newaxis]
                         dub_chunk[:o_len] += o_arr * gains
 
+                if bgm_wf is not None and bgm_envelope is not None:
+                    raw_bgm = bgm_wf.readframes(n_frames)
+                    if raw_bgm:
+                        b_arr = np.frombuffer(raw_bgm, dtype=np.int16).reshape(-1, CHANNELS).astype(np.float32)
+                        b_len = b_arr.shape[0]
+                        b0 = f0 // block_frames
+                        b1 = (f0 + b_len + block_frames - 1) // block_frames
+                        b_gains = np.repeat(bgm_envelope[b0:b1], block_frames)[:b_len, np.newaxis]
+                        dub_chunk[:b_len] += b_arr * b_gains
+
                 pcm_out = np.clip(dub_chunk, -32768.0, 32767.0).astype(np.int16)
                 out_wf.writeframes(pcm_out.tobytes())
     finally:
         if orig_wf is not None:
             orig_wf.close()
+        if bgm_wf is not None:
+            bgm_wf.close()
         del dub_acc
 
     # Mux into final MP4
-    report(95, "Đang xuất file video MP4 hoàn chỉnh...")
     ff = get_ffmpeg_exe()
     output_video_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if burn_subtitles and srt_path and srt_path.exists():
-        escaped_srt = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        vf = (
-            f"subtitles='{escaped_srt}':force_style="
-            "'FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
-            "OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=24'"
+    trim_args: list[str] = []
+    if trim_start_sec > 0.01:
+        trim_args += ["-ss", f"{trim_start_sec:.3f}"]
+    if trim_duration_sec > 0.1:
+        trim_args += ["-t", f"{trim_duration_sec:.3f}"]
+
+    needs_reencode = bool(enable_review_frame or (burn_subtitles and srt_path and srt_path.exists()))
+
+    if needs_reencode:
+        report(
+            95,
+            "Đang dựng khung thương hiệu & xuất video MP4 (trên gói Render miễn phí có thể mất 1–2 phút)..."
+            if enable_review_frame
+            else "Đang ghi phụ đề & xuất file video MP4 hoàn chỉnh...",
         )
-        cmd = [
-            ff,
-            "-y",
-            "-i",
-            str(video_path),
-            "-i",
-            str(mixed_wav),
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-vf",
-            vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-threads",
-            "2",
-            "-crf",
-            "22",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(output_video_path),
-        ]
+        vf_parts: list[str] = []
+        if enable_review_frame:
+            max_w = 640 if review_resolution == "540p" else 960
+            vf_parts.append(f"scale='min({max_w},iw)':-2")
+            vf_parts.append("pad=iw:ih+132:0:88:color=#0f172a")
+
+            font_path = _find_vietnamese_font()
+            font_opt = f"fontfile='{_escape_ffmpeg_path(font_path)}':" if font_path else ""
+
+            title_clean = (review_title or "").strip()
+            if title_clean:
+                import textwrap
+                wrapped = "\n".join(textwrap.wrap(title_clean, width=38)[:2])
+                title_txt_file = work_dir / "review_title.txt"
+                title_txt_file.write_text(wrapped, encoding="utf-8")
+                title_f = _escape_ffmpeg_path(title_txt_file)
+                fsize = 22 if review_resolution == "540p" else 26
+                vf_parts.append(
+                    f"drawtext={font_opt}textfile='{title_f}':fontcolor=white:fontsize={fsize}:"
+                    "line_spacing=6:x=(w-text_w)/2:y=(88-text_h)/2:shadowcolor=black@0.6:shadowx=1:shadowy=1"
+                )
+
+            channel_clean = (channel_name or "").strip()
+            if channel_clean:
+                chan_txt_file = work_dir / "review_channel.txt"
+                chan_txt_file.write_text(channel_clean[:60], encoding="utf-8")
+                chan_f = _escape_ffmpeg_path(chan_txt_file)
+                csize = 16 if review_resolution == "540p" else 18
+                vf_parts.append(
+                    f"drawtext={font_opt}textfile='{chan_f}':fontcolor=#cbd5e1:fontsize={csize}:"
+                    "x=(w-text_w)/2:y=h-32"
+                )
+
+        if burn_subtitles and srt_path and srt_path.exists():
+            escaped_srt = _escape_ffmpeg_path(srt_path)
+            vf_parts.append(
+                f"subtitles='{escaped_srt}':force_style="
+                "'FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00FFFFFF,"
+                "OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=52'"
+            )
+
+        has_logo = bool(enable_review_frame and logo_path and logo_path.exists())
+        if has_logo and logo_path is not None:
+            chain = ",".join(vf_parts) if vf_parts else "null"
+            filter_complex = f"[0:v]{chain}[base];[2:v]scale=-1:54[lg];[base][lg]overlay=16:17[vout]"
+            cmd = [
+                ff,
+                "-y",
+                *trim_args,
+                "-i",
+                str(video_path),
+                "-i",
+                str(mixed_wav),
+                "-i",
+                str(logo_path),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[vout]",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-threads",
+                "1",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(output_video_path),
+            ]
+        else:
+            cmd = [
+                ff,
+                "-y",
+                *trim_args,
+                "-i",
+                str(video_path),
+                "-i",
+                str(mixed_wav),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-vf",
+                ",".join(vf_parts),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-threads",
+                "1",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(output_video_path),
+            ]
     else:
+        report(95, "Đang xuất file video MP4 hoàn chỉnh (siêu tốc giữ nguyên hình gốc)...")
         cmd = [
             ff,
             "-y",
+            *trim_args,
             "-i",
             str(video_path),
             "-i",
@@ -557,6 +752,7 @@ def mix_timeline_and_render(
         fallback_cmd = [
             ff,
             "-y",
+            *trim_args,
             "-i",
             str(video_path),
             "-i",
@@ -568,9 +764,13 @@ def mix_timeline_and_render(
             "-c:v",
             "libx264",
             "-preset",
-            "fast",
+            "ultrafast",
+            "-threads",
+            "1",
             "-crf",
-            "21",
+            "24",
+            "-pix_fmt",
+            "yuv420p",
             "-c:a",
             "aac",
             "-b:a",
@@ -590,6 +790,8 @@ def mix_timeline_and_render(
             mixed_wav.unlink(missing_ok=True)
         if orig_wav and orig_wav.exists():
             orig_wav.unlink(missing_ok=True)
+        if bgm_wav and bgm_wav.exists():
+            bgm_wav.unlink(missing_ok=True)
     except Exception:
         pass
 
