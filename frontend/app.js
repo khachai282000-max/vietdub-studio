@@ -593,6 +593,78 @@ function bindEvents() {
     $("maxSpeedLabel").textContent = `${(Number($("maxSpeedSlider").value) / 100).toFixed(2)}x`;
   });
 
+  $("bgmVolSlider").addEventListener("input", () => {
+    $("bgmVolLabel").textContent = `${$("bgmVolSlider").value}%`;
+  });
+
+  $("enableReviewFrameCheck").addEventListener("change", () => {
+    $("reviewFrameFields").classList.toggle("hidden", !$("enableReviewFrameCheck").checked);
+  });
+
+  $("uploadBgmBtn").addEventListener("click", () => $("bgmFileInput").click());
+  $("bgmFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !state.project) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    $("uploadBgmBtn").disabled = true;
+    try {
+      const res = await apiFetch(`/api/projects/${state.project.id}/bgm`, { method: "POST", body: fd });
+      state.project.custom_bgm_name = res.custom_bgm_name;
+      renderPostProdAssets();
+      showToast(`Đã tải nhạc nền: ${res.custom_bgm_name}`, "success");
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      $("uploadBgmBtn").disabled = false;
+      e.target.value = "";
+    }
+  });
+
+  $("clearBgmBtn").addEventListener("click", async () => {
+    if (!state.project) return;
+    try {
+      await apiFetch(`/api/projects/${state.project.id}/bgm`, { method: "DELETE" });
+      state.project.custom_bgm_name = null;
+      renderPostProdAssets();
+      showToast("Đã gỡ nhạc nền riêng.", "info");
+    } catch (err) {
+      showError(err.message);
+    }
+  });
+
+  $("uploadLogoBtn").addEventListener("click", () => $("logoFileInput").click());
+  $("logoFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !state.project) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    $("uploadLogoBtn").disabled = true;
+    try {
+      const res = await apiFetch(`/api/projects/${state.project.id}/logo`, { method: "POST", body: fd });
+      state.project.logo_name = res.logo_name;
+      renderPostProdAssets();
+      showToast(`Đã tải logo kênh: ${res.logo_name}`, "success");
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      $("uploadLogoBtn").disabled = false;
+      e.target.value = "";
+    }
+  });
+
+  $("clearLogoBtn").addEventListener("click", async () => {
+    if (!state.project) return;
+    try {
+      await apiFetch(`/api/projects/${state.project.id}/logo`, { method: "DELETE" });
+      state.project.logo_name = null;
+      renderPostProdAssets();
+      showToast("Đã gỡ logo kênh.", "info");
+    } catch (err) {
+      showError(err.message);
+    }
+  });
+
   $("modeSourceBtn").addEventListener("click", () => switchVideoMode("source"));
   $("modeDubbedBtn").addEventListener("click", () => switchVideoMode("dubbed"));
 
@@ -775,6 +847,13 @@ async function startDubbing() {
         burn_subtitles: $("burnSubCheck").checked,
         auto_design_voices: $("dubAutoDesignCheck").checked,
         auto_fallback_edge: $("autoFallbackEdgeCheck").checked,
+        trim_start_sec: Math.max(0, Number($("trimStartInput").value) || 0),
+        trim_end_sec: Math.max(0, Number($("trimEndInput").value) || 0),
+        custom_bgm_volume: Number($("bgmVolSlider").value) / 100,
+        enable_review_frame: $("enableReviewFrameCheck").checked,
+        review_title: $("reviewTitleInput").value.trim(),
+        channel_name: $("channelNameInput").value.trim(),
+        review_resolution: $("reviewResSelect").value || "540p",
       }),
     });
     setProgress(8, "Đang khởi động tổng hợp giọng nói đa nhân vật...", true);
@@ -1005,9 +1084,29 @@ function renderStudio() {
     $("modeDubbedBtn").disabled = true;
   }
 
+  renderPostProdAssets();
   renderTimeline();
   renderCharacters();
   renderSegments();
+}
+
+function renderPostProdAssets() {
+  const p = state.project;
+  if (!p) return;
+  if (p.custom_bgm_name) {
+    $("bgmStatusText").textContent = `✅ ${p.custom_bgm_name}`;
+    $("clearBgmBtn").classList.remove("hidden");
+  } else {
+    $("bgmStatusText").textContent = "Chưa chọn nhạc nền riêng";
+    $("clearBgmBtn").classList.add("hidden");
+  }
+  if (p.logo_name) {
+    $("logoStatusText").textContent = `✅ ${p.logo_name}`;
+    $("clearLogoBtn").classList.remove("hidden");
+  } else {
+    $("logoStatusText").textContent = "Chưa có logo";
+    $("clearLogoBtn").classList.add("hidden");
+  }
 }
 
 function computeDuplicateVoices(characters) {

@@ -425,6 +425,78 @@
               </label>
             </div>
 
+            <!-- Post-Production & Branded Review / Reels Tools -->
+            <div class="postprod-box">
+              <div class="postprod-title">🎬 Biên tập Hậu kỳ &amp; Thương hiệu Kênh (Review / Reels)</div>
+              <p class="postprod-sub">
+                Cắt chọn đoạn nổi bật, thay bằng nhạc nền miễn phí bản quyền (ví dụ từ Meta Sound Collection) và gắn khung tiêu đề + logo kênh của riêng bạn.
+              </p>
+
+              <div class="render-grid">
+                <div class="form-row">
+                  <label for="trimStartInput">Cắt từ giây (để 0 = từ đầu)</label>
+                  <input type="number" id="trimStartInput" min="0" step="0.5" value="0" placeholder="0" />
+                </div>
+                <div class="form-row">
+                  <label for="trimEndInput">Cắt đến giây (để 0 = tới hết video)</label>
+                  <input type="number" id="trimEndInput" min="0" step="0.5" value="0" placeholder="0" />
+                </div>
+              </div>
+
+              <div class="postprod-asset-row">
+                <div class="asset-upload-group">
+                  <span class="asset-label">🎵 Nhạc nền miễn phí bản quyền (MP3/WAV):</span>
+                  <div class="asset-actions">
+                    <input type="file" id="bgmFileInput" accept="audio/*" hidden />
+                    <button type="button" id="uploadBgmBtn" class="btn btn-secondary btn-sm">Tải nhạc nền</button>
+                    <button type="button" id="clearBgmBtn" class="btn btn-ghost btn-sm hidden">Xóa</button>
+                    <span id="bgmStatusText" class="asset-status">Chưa chọn nhạc nền riêng</span>
+                  </div>
+                </div>
+                <div class="form-row bgm-vol-row">
+                  <label for="bgmVolSlider">Âm lượng nhạc nền riêng: <strong id="bgmVolLabel">22%</strong></label>
+                  <input type="range" id="bgmVolSlider" min="0" max="80" value="22" />
+                </div>
+              </div>
+
+              <label class="checkbox-row" style="margin-top: 10px;">
+                <input type="checkbox" id="enableReviewFrameCheck" />
+                <span><strong>Bật khung Review có tiêu đề tiếng Việt &amp; Logo thương hiệu kênh</strong></span>
+              </label>
+
+              <div id="reviewFrameFields" class="review-frame-fields hidden">
+                <div class="render-grid">
+                  <div class="form-row">
+                    <label for="reviewTitleInput">Tiêu đề tiếng Việt (hiện ở thanh trên)</label>
+                    <input type="text" id="reviewTitleInput" maxlength="90" placeholder="VD: Review nhanh cảnh ấn tượng nhất tập này" />
+                  </div>
+                  <div class="form-row">
+                    <label for="channelNameInput">Tên kênh / Watermark (hiện ở thanh dưới)</label>
+                    <input type="text" id="channelNameInput" maxlength="50" placeholder="VD: @TenKenhCuaBan • Review Phim" />
+                  </div>
+                </div>
+
+                <div class="render-grid" style="margin-top: 8px;">
+                  <div class="asset-upload-group">
+                    <span class="asset-label">🖼️ Logo kênh (.PNG / .JPG):</span>
+                    <div class="asset-actions">
+                      <input type="file" id="logoFileInput" accept="image/png,image/jpeg,image/webp" hidden />
+                      <button type="button" id="uploadLogoBtn" class="btn btn-secondary btn-sm">Tải logo</button>
+                      <button type="button" id="clearLogoBtn" class="btn btn-ghost btn-sm hidden">Xóa</button>
+                      <span id="logoStatusText" class="asset-status">Chưa có logo</span>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <label for="reviewResSelect">Chất lượng dựng khung (tối ưu Render Free)</label>
+                    <select id="reviewResSelect">
+                      <option value="540p" selected>540p — Nhanh &amp; ổn định nhất trên Render Free</option>
+                      <option value="720p">720p HD — Sắc nét hơn (dựng lâu hơn chút)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <button type="button" id="renderDubBtn" class="btn btn-accent btn-xl">
               🎙️ Tổng hợp giọng &amp; Xuất Video Lồng Tiếng (MP4)
             </button>
