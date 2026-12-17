@@ -1089,6 +1089,7 @@ function renderCharacters() {
     lineCounts[seg.speaker_id] = (lineCounts[seg.speaker_id] || 0) + 1;
   }
 
+  const frag = document.createDocumentFragment();
   for (const ch of p.characters) {
     const card = document.createElement("div");
     card.className = "char-card";
